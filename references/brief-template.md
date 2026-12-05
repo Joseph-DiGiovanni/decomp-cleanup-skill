@@ -1,0 +1,50 @@
+# Shared brief template
+
+Write this once per pass to a file every agent reads (for example `build/<pass>/brief.md`). Task
+texts then say only "Read the brief. Package N: files or function ranges ...".
+
+```markdown
+# <Pass name> (shared by every agent of this pass)
+
+Repository <path>: a matching decompilation of <program>, <language> built with <compiler>.
+Read <contributor/agent rules file> first. Every function must still compile to the original's
+bytes, and the order of function and data definitions never changes.
+
+The goal: <one paragraph in the user's words, e.g. "the code must read like production code
+written by a person, not like a decompilation">. For every function of your package (and the
+other versions' own definitions of it, kept in step):
+
+1. <artefact family 1, with the example the user gave and two or three more>
+2. <artefact family 2> ...
+N. Comments: remove every comment about the original binary, the compiler, matching, registers,
+   stack frames, instruction order or what was tried. Comments say what the code does in
+   program terms. Where an odd form has to stay, no excuse comment.
+   EXCEPTIONS that stay exactly as they are: <every comment or construct the project rules
+   require, listed by function name>.
+
+Verification: record a baseline of your functions first (<per-function check command>, every
+version). After each change, re-check every function the change can affect (grep the users of a
+retyped field or parameter). Exact, or the same result as the baseline for the known non-exact
+ones: <list>. For comment-only edits, comparing whole objects before and after is faster.
+
+Rules:
+- Plain source only (<what is forbidden>). Names only from what the code does (<forbidden
+  sources>). <naming conventions>.
+- Other agents edit other parts of the same files at the same time: use only the edit tool,
+  re-read the file right before every edit, change only your lines. NEVER rewrite a whole file,
+  NEVER run sed or a script over a source file, NEVER git checkout/stash/restore. Never leave a
+  copy of a source file under the source tree (tools that write variants put them under build/).
+- Do NOT run the full build or the cross-version check; do NOT commit.
+- At the end run: <generators and their checks, declaration checks, portability check, unit tests>
+  (a transient failure from another agent's half-done edit: re-run before concluding).
+- Report briefly: what changed per file, what had to stay odd (no excuses, just the list and what
+  you tried), check outputs. Throwaway scripts only under build/<yourname>/, deleted at the end.
+```
+
+Tips:
+- Name the user's motivating example explicitly; agents generalise from it.
+- List exceptions by function, not by category. "Keep required comments" gets read as "keep
+  comments".
+- Say "try more than one clean form before keeping a local", or agents stop at the first mismatch.
+- For later passes, point to the earlier brief ("its rules all apply") and add only the new
+  workstream.
