@@ -25,7 +25,11 @@ N. Comments: remove every comment about the original binary, the compiler, match
 Verification: record a baseline of your functions first (<per-function check command>, every
 version). After each change, re-check every function the change can affect (grep the users of a
 retyped field or parameter). Exact, or the same result as the baseline for the known non-exact
-ones: <list>. For comment-only edits, comparing whole objects before and after is faster.
+ones: <list>. For changes meant to leave the code unchanged (renames, retypes, named constants,
+comments), compile each touched file to a baseline object before the first edit, with the fast
+toolchain (<native compile command>), and after the edits compare code, data and relocations
+(<obj_compare command>); a whole-object `cmp` is not enough where objects embed temporary paths.
+Compile a few other includers of every header you change the same way.
 
 Rules:
 - Plain source only (<what is forbidden>). Names only from what the code does (<forbidden
@@ -37,8 +41,12 @@ Rules:
 - Do NOT run the full build or the cross-version check; do NOT commit.
 - At the end run: <generators and their checks, declaration checks, portability check, unit tests>
   (a transient failure from another agent's half-done edit: re-run before concluding).
-- Report briefly: what changed per file, what had to stay odd (no excuses, just the list and what
-  you tried), check outputs. Throwaway scripts only under build/<yourname>/, deleted at the end.
+- Report briefly: what changed per file, what had to stay odd (no excuses, just the list, the
+  variants tried and what each changed), anything you found in other owners' files, signature
+  changes (the lead regenerates prototypes), check outputs. Throwaway scripts and objects only
+  under one prefix of your own (build/<yourname>/ or /tmp/<yourname>-*), deleted at the end.
+- Questions that block you (moving a constant into another owner's header, whether a difference
+  is acceptable): message the lead and keep working on the rest.
 ```
 
 Tips:
@@ -48,3 +56,6 @@ Tips:
 - Say "try more than one clean form before keeping a local", or agents stop at the first mismatch.
 - For later passes, point to the earlier brief ("its rules all apply") and add only the new
   workstream.
+- For category workstreams, give a "name these / keep these" table (see passes.md, section 7) and
+  the grep patterns that find the category; agents otherwise either over-name plain arithmetic or
+  stop at the first file.

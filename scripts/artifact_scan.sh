@@ -54,3 +54,17 @@ show "hand-written lifetimes" \
   "$(count "\\b$LIFETIME\\(")"
 show "*& stores" \
   "$(count '^\s*\*&')"
+show "pointers held as integers ((int)&x, *(int*)&p)" \
+  "$(count '\((s32|u32|int|unsigned|intptr_t|uintptr_t|long)\)\s*&\w|\*\((s32|u32|int)\s*\*\)\s*&\w+(->|\.)')"
+show "raw method-slot calls (vtbl[n], methods[n])" \
+  "$(count '\b(vtbl|vtable|methods|vt)\s*\[\s*\w+\s*\]\s*\(|->\s*(vtbl|vtable)\s*\[' "$comment_line")"
+show "calls through a cast function pointer" \
+  "$(count '\(\(\s*\w+\s*\)\s*[\w>.-]+\)\s*\(|\(\(\s*\w+\s*\(\*\)\s*\([^)]*\)\)\s*\w+\)\s*\(')"
+show "function declarations at file scope in .c/.cpp" \
+  "$(count '^(extern\s+)?[A-Za-z_][\w\s\*&:<>]*\s\**[A-Za-z_]\w*\s*\([^;{]*\)\s*;' '\.h:|^[^:]+:[0-9]+:\s*(return|typedef|static|using)\b')"
+show "initialized arrays with a literal size" \
+  "$(count '\w\[(0x[0-9A-Fa-f]+|[0-9]+)\](\[[^]]*\])*\s*=\s*[{"]')"
+show "goto" \
+  "$(count '\bgoto\s+\w+\s*;')"
+show "64-bit hex initializers (packed floats?)" \
+  "$(count '=\s*\{*\s*0x[0-9A-Fa-f]{16}(ULL|ull|LL)?\s*\}')"

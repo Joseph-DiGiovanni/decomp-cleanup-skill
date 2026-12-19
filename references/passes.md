@@ -25,6 +25,11 @@ still `f2C`).
   is), not how it compiles.
 - Locals named for their role; one variable per meaning (an `x2` reused for unrelated values goes).
 - Control flow as a person writes it (early returns, `switch`, `for` loops) wherever it matches.
+- `goto`: sort each one. A single shared exit or cleanup label, a break out of nested loops, or
+  a jump into a shared tail of several cases is idiomatic C and may stay. The rest are worth
+  several structured variants each (an early return, a loop with `break`/`continue`, a small
+  `static inline` helper for the shared tail, a flag); expect most of the non-idiomatic ones to
+  resist, and report each with the variants tried and what moved.
 
 ## 3. Consolidation
 
@@ -111,3 +116,134 @@ Value* F(Value* ret, args...)                     Value F(args...)
   pair at its own address only; never let a pair anchor the data around it.
 - Retry what agents reported as "had to stay" with fresh agents and the project's search tools. A
   surprising fraction of it gives way.
+
+## 7. Constants and sizes
+
+Magic numbers survive every earlier pass because each one looks harmless alone.
+
+**In function bodies.** Name what the code shows the meaning of; leave plain arithmetic.
+
+| Name it | Leave it |
+|---|---|
+| ids, kinds, states, modes, message and event numbers compared, switched on, stored or passed (one enum per family; extend an existing enum before adding a parallel one) | 0, 1, 2, -1; halving, doubling, rounding `(n + 3) & ~3`, `* 100` percent |
+| hardware or coprocessor memory addresses and layout offsets the code writes repeatedly | byte masks `0xFF`, color channel math, the 4 of an xyzw loop |
+| a tuning value used in several places | a tuning value used once (a speed, a range, a time) |
+| buffer and packet sizes; `n * 12` allocating 12-byte records → `n * sizeof(T)` | argument counts that sit beside the list they count |
+| float bit patterns written as hex (`{ 0x40C0000040800000 }`) → the floats (see below) | values whose meaning the code does not show: list them |
+
+- **Float bit patterns.** A global initialized with hex because its type is an integer or opaque
+  block: give the type (or a union inside it) a first member of the real shape, since aggregate
+  initialization fills the first member: `union { struct { float low, high; } pair; u64 v; }` and
+  `{ { { 4.0f, 6.0f } } }`. Every other use keeps reading `.v`.
+- **Shared values found per file.** Two files each defining the same constant under different
+  names (a sound level, a texel size, a default priority): one definition in the owner's header,
+  each file's role name defined as it if the role name reads better at the use.
+- **Decimal for counts and sizes, hex for masks, flags, addresses and register fields.**
+
+**Array sizes of definitions with initializers.** `T table[16] = { ...16 elements... }` and
+`char msg[24] = "20 bytes long......"` become `[]`. Rules learned the hard way:
+- Only when the count equals the elements given, or (for a char array) the string's size or that
+  size rounded up to the compiler's own alignment of char arrays (often a word or doubleword); a
+  larger declared size holds real trailing zeros.
+- Many padded-looking sizes are alignment the compiler adds anyway: the object after an 11-entry
+  `u16` array starts at the next aligned address either way. When every such object in a file
+  turns out to be aligned by the compiler, padding structs written around records to fake that
+  gap (`struct Slot { Record rec; u8 reserved[4]; }`) go too.
+- Keep the literal where a function counts the array (`sizeof`/`ARRAY_COUNT`) before its
+  definition: the declaration is incomplete there and the count does not compile.
+- A tool that drops sizes in bulk must be followed by a full compile: an old compiler can crash on
+  an incomplete-array `extern` in some expression shapes. Restore those few by name.
+- Generated prototype headers follow (`extern T table[];`), and any table that quotes source lines
+  (markers, anchors) must be updated.
+
+**Capacities of struct array fields.** `s32 ids[16]; Device* devices[16];` share one named
+capacity next to the struct, `#define ALARM_DEVICE_CAPACITY 16`, and every loop, limit check,
+clamp and local copy about those arrays uses it. Conventions: `<OWNER>_<THING>_CAPACITY` for
+room for up to N, `_COUNT` for exactly N; reuse an existing count only when the meaning (not just
+the value) is the same; where a `.cpp` file already has a private constant for the count, move it
+to the header instead of adding a second name. Leave padding and reserved blocks, hardware and
+file layouts, xyz/xyzw/rgba/matrix/pair dimensions, and sizes whose meaning the code does not show
+(say why in the report; an array of 5 whose adder stops at 4 is evidence that one name would lie).
+
+**Loop bounds: an enum count, not `ARRAY_COUNT`.** `sizeof` is unsigned, so `i < ARRAY_COUNT(a)`
+with a signed `i` turns a signed compare into an unsigned one and changes the code. Use the named
+count (an `int` constant) in compares; `ARRAY_COUNT` is fine as an argument or in a size.
+
+**Padding fields.** Explicit `u8 pad[N]` members that only restate the compiler's own alignment
+padding can go (the struct's size assertion proves it). Keep a base class's trailing padding if a
+port's ABI may reuse tail padding of a base for derived members (Itanium C++ ABI does): the size
+check fails on a modern compiler without it. Alignment the hardware needs belongs on the type
+(`__attribute__((aligned(N)))`), not in pad members.
+
+## 8. Types and signatures
+
+- **Raw method-slot calls.** `obj->vtbl[31](obj, &msg)`, `methods[SLOT](o, ...)` and a
+  hand-written C++ vtable call with its `this` delta become calls through named, typed method
+  fields (`listener->desc->receiveMessage(listener, &msg)`) or a real virtual call. Work out the
+  slot from the descriptor layout, then fix the types of the fields involved to the real object
+  type the code shows (a "listener" struct that only exists to hold a vtable pointer goes). A real
+  virtual call can move gcse's hash-table size and shift stack slots elsewhere in the function; a
+  small companion change in the same body (a typed local back to a raw one, or the reverse) can
+  bring it back.
+- **Mistyped parameters.** A parameter declared `void* activator` or `u8* on` that the body only
+  tests for zero and callers pass 0 or 1 is a flag: `int active`. Same register, same code. When a
+  family of handlers shares a slot, retype the slot's function type to the real parameter list
+  and every handler with it, and the local "hook" typedef and casts at the call disappear.
+- **Pointers held as integers.** `s32 node = (s32)&list`, `*(s32*)&self->head`, `(u8*)p + 12`
+  that is a field, `(u32)p - (u32)q`: type them. Hand-expanded list walks usually have a helper
+  elsewhere in the tree (search before writing one). Out-parameters that store addresses into
+  packets or tables get a named typedef for what they point at (`typedef void* TagAddress;` and a
+  `TagAddress** out` parameter rather than `void***`). Fix-up helpers that move a pointer by an
+  offset become templates on `T**`, so callers pass `&x->field` without casts. Keep comparators'
+  `const void*` casts (standard C) and the few indexed reads whose plain index swaps an
+  instruction's operands.
+- **Constructor-zeroed structs.** A local struct cleared by a memset-style call in its constructor
+  may need to keep that constructor: clearing it with the same call right after the declaration
+  can change the frame layout.
+- **Cast copies of two adjacent fields** (`*(u64*)&a.x = *(u64*)&b.x`) become a struct member of
+  the pair type and a plain assignment, when both sides can carry it.
+- **`*&x = v` stores.** First try a plain store; if the schedule moves, a reference local
+  (`T& r = x; r = v;`) often keeps it and reads less oddly.
+- **Declarations that disagree with their definitions** (a file declaring another file's function
+  itself, with another return type, because the call compiles differently): try in order
+  1. include the real header and see what moves;
+  2. change the *definition* to the type every caller can live with (a 16-bit reader returning
+     `int`, as its 8-bit sibling already does), then fix the one or two callers that change with a
+     search of plain rewrites (a `const` local is a frequent winner);
+  3. make an intended reinterpretation explicit with a union at the call (`union { u64 u; double
+     d; } x; x.u = F(...); G(x.d);`), which often compiles the same as the lying declaration.
+  When none matches, check the compiler for a structural reason (a function declared as returning
+  a value always produces a call-with-result; see compiler-lessons) before giving up, and keep the
+  local declaration with one line saying what it changes.
+
+## 9. Declarations, headers and files
+
+- **One declaration per symbol, in its owner's header.** Generate per-file prototype headers from
+  the definitions (a tool that rewrites them and a check that they agree), and have every file
+  include them instead of declaring other files' functions. Then delete prototypes a file repeats
+  for its own functions; `noreturn`, `constructor` and similar attributes are the exception, since
+  a declaration carrying the attribute changes code.
+- **A header can change code by being included.** Adding a large header to a file can move a
+  function (the compiler sizes some hash tables by declaration counts). Where including the real
+  header changes the bytes, keep the few local prototypes and say nothing more.
+- **Dead declarations** (an `extern void F(void*)` whose definition takes `T*` is another C++
+  overload that nothing defines) go.
+- **Include what each file uses**, not what reaches it transitively; drop includes nothing uses.
+- **Files named by role.** Placeholder file names (`object_set.cpp`, `state2.cpp`) are renamed for
+  what they hold, and a file that holds several roles is split along function boundaries the
+  original's layout allows.
+
+## 10. A relinkable build
+
+If the project wants a plain build (a makefile that compiles the source and links it freely)
+beside the matching one:
+- Move the original's layout (addresses, link-order tables, section anchors, symbol aliases for
+  matching) out of the source into the matching build's own directory; the source keeps only what
+  a programmer would write.
+- **Alignment the original's fixed layout gave by accident must become explicit.** A buffer a
+  device writes by DMA that happened to sit on a 64-byte boundary in the original stops being
+  aligned when linked freely, and the program fails only at run time. Run the relinked build (an
+  emulator is enough) after layout changes, and put `aligned(N)` on the types that need it.
+- **Self-checks.** A program that checksums its own code must have the checksums recomputed for the
+  relinked image.
+- **Compare loaded bytes, not files**, between the relinked build before and after a change.

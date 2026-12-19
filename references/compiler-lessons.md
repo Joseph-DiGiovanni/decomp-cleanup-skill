@@ -32,6 +32,40 @@ them when a clean form is one or two instructions off.
 - **Dead stores** can be what keeps two copies apart during common-subexpression elimination. Leave
   one only with the project's explicit permission.
 
+## Types and declarations that change the code
+
+- **`sizeof` is unsigned.** `i < ARRAY_COUNT(a)` with a signed `i` becomes an unsigned compare
+  (a different instruction). Use a named integer count in compares.
+- **Narrow return types.** A function returning a 16-bit type hands callers a value the compiler
+  keeps in a narrow pseudo and copies or re-extends; returning `int` removes that copy and can
+  move register allocation in a caller, and a `u16` local fed from an `int` return adds an
+  extension. Change the definition to the type most callers want, then fix the odd caller with a
+  search; a `const` local was the winning form once.
+- **A declared return type decides the call's shape.** In old GCC, a call to a function declared
+  as returning a value is emitted as a call-with-result even when the result is ignored; `(void)`
+  at the call does not change that. The difference reaches register allocation and jump
+  optimization after the call. If the original's call has no result, only a `void` declaration
+  matches; no body rewrite will.
+- **Implicit copies are not free calls.** A struct copy the compiler generates is inline moves when
+  small or aligned, and otherwise a call to the C library copy that the compiler itself declares
+  as returning a pointer (a call-with-result again). Result-less library calls come only from
+  narrow paths (a large struct argument pushed on the stack, a target option that forces calls,
+  non-constant sizes). Check those paths in the compiler before assuming the original copied a
+  struct.
+- **Adding declarations or one instruction can move distant code.** Some passes size their hash
+  tables from counts (old GCC's gcse), so including a big header, adding an inline helper or
+  turning a hand-written call into a virtual call can change a function far from the edit. A
+  compensating change in the same function may restore it; otherwise keep the local form.
+- **Function-local static names** carry a declaration counter (`defaults.468`); an added
+  declaration earlier in the file renames them in the symbol table only. Code and data are
+  unchanged; accept it unless the project's tables name those symbols.
+- **Incomplete array types.** A table declared `T t[];` in a header cannot be counted by code that
+  precedes its definition, and an old compiler may crash compiling certain expressions over an
+  incomplete `extern` array. Keep the size for those few.
+- **Char arrays are over-aligned.** Old GCC aligns char arrays (and objects after them) to a word or
+  more, so a string's declared size rounded up to that alignment and the plain `[]` place the
+  next object at the same address.
+
 ## Loop thresholds
 
 Old GCC's loop optimiser hoists invariants only out of loops below an instruction-count threshold,
@@ -68,6 +102,74 @@ the symptom.
   vtables are emitted.
 - **Named return values** (`T f() return r { ... }`) are an old g++ extension; a modern port
   rewrites them.
+
+## Mechanisms worth knowing (old GCC, read from its source)
+
+These explain most "one instruction off" cases on GCC 2.95-era compilers; each was established
+from the source and the compiler's dumps (`-dr`, `-dj`, `-dG`, `-dL`, `-dS`, `-dg`/`-dl`), not
+guessed.
+
+- **Aliasing without `-fstrict-aliasing`.** The compiler separates a load from a store only by a
+  few rules; the decisive one: a scalar reference at a fixed address never overlaps a structure
+  member reference through a varying pointer. So writing a store as a member access
+  (`rec.field = v`) versus through a cast (`*(T*)((u8*)&rec + o) = v`) decides whether a later
+  load is reloaded or kept, and whether the scheduler may move a load above the store. A global
+  read as a struct member is not a scalar.
+- **PRE in gcse is lazy code motion with no alias analysis.** Any non-const call or any store
+  kills every memory expression. A field read into a wider type (`s64 x = p->f`) is a different
+  expression from the same read into `int`, which is a way to keep two loads apart.
+- **Loop-invariant motion has a size threshold.** An invariant moves out only when
+  `threshold * savings * lifetime >= insns`, threshold derived from the number of allocatable
+  registers (doubled for loops without calls), insns counted before combine and allocation. One
+  extra insn (a real virtual call, a removed local) can cross it. `-dL` shows each decision.
+- **`if (c) x = k;` becomes a conditional move** when the body is a single set of a register;
+  any second set in the body keeps the branch.
+- **Locals are stack temporaries.** A slot is reused only by a later object of the same machine
+  mode with room enough; an inline function's whole frame is one block temporary of its saved
+  size, so its unused locals still take bytes in every caller's frame.
+- **The first scheduler decides registers.** Ready insns are ranked by priority, then register
+  weight, then dependence class; an insn that births a pseudo set once and live at the block's end
+  gets its priority raised. Statement order rarely survives as is; which value is set once does.
+- **CSE follows a jump past a skipped block** and forgets only part of what the skipped body
+  stores; a store through a struct versus a scalar changes what it forgets.
+- **Very long straight-line blocks**: a run of plain statements and a run of inline-helper calls
+  doing the same stores place their constants differently (a helper sets all its arguments first),
+  which moves CSE's flushes; long table-filling functions match as plain statements.
+
+## Reading the compiler's source for a reason
+
+When a clean form is consistently off and the search finds nothing, find out why:
+1. Narrow the difference to one pass with the dumps (which dump first shows it).
+2. Read that pass in the compiler's source and write a minimal test program that shows the same
+   choice.
+3. If the path is unclear, instrument it: an environment-guarded `fprintf` in a copy of the
+   compiler built from the same source. Rebuild with **exactly the host flags the installed binary
+   was built with** (from its build log); struct-layout flags such as `-malign-double` or
+   `-mms-bitfields` matter, and an object built without them makes the compiler crash.
+4. Revert the instrumentation, rebuild, and confirm the binary is byte-identical to the installed
+   one, so the toolchain under test is unchanged.
+The outcome is either a source form to write, or a proof that no source form under the project's
+rules can match (document it in the report and in the code's one-line comment).
+
+## Rewrite search: the plain forms that tend to match
+
+A search over meaning-preserving rewrites (each applied everywhere it fits, scored by compiling
+and diffing) beats random permutation, because every candidate is code a person could have
+written. Forms that produced exact matches, worth including in such a library:
+- a constant named by a local (of the loop body or the function), and a named constant written
+  as its literal;
+- a local that only carries an expression removed, and a repeated expression named once;
+- a `const` local; a local's integer type or width (with a cast back where narrowed);
+- a single-expression helper written in place, and the reverse;
+- a callee's prototype between `void` and `int` where the result is unused;
+- two locals with disjoint lives merged, or one split where it starts a new life;
+- a test both arms of an if/else set written in each arm; switch arms reordered; a variable set
+  before a switch set in each arm;
+- `a = v; b = v;` against `a = b = v;`;
+- a vector stored through a scalar cast against through a structure type;
+- loop forms (`for`/`while`/`do`), ternary against if/else, early return, commuted operands, zero
+  tests, pointer local against reference, index walk against pointer walk, parameter order (every
+  caller follows).
 
 ## Data traps
 
