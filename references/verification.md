@@ -11,9 +11,16 @@
 | Static checks and unit tests | headers agree with definitions, portability, names | regenerate generated files first |
 | Running the relinked build | layout changes did not break the program | alignment the original layout gave by accident only fails at run time |
 
-Record the baseline before the first edit (copy the outputs or their loaded bytes aside). After
-the change, confirm the build actually ran: a failed build leaves the previous output in place, and
-comparing it against the baseline passes. Look for the build's own success line.
+Record the baseline before the first edit (copy the outputs or their loaded bytes aside), from a
+fresh build of the committed tree: the output directory may still hold a build of an abandoned
+experiment, and a baseline taken from it reports every real change as "everything moved". When a
+comparison fails wholesale, rebuild the baseline from HEAD before bisecting. After the change,
+confirm the build actually ran: a failed build leaves the previous output in place, and comparing
+it against the baseline passes. Look for the build's own success line.
+
+A comparison tool must fail loudly when it cannot read its inputs (a cross tool not on `PATH`, an
+unreadable object): one that treats a failed extraction as an empty section compares two empty
+files and reports "same".
 
 ## Comparing objects
 
