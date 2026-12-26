@@ -19,6 +19,8 @@ Magic numbers survive every pass because each looks harmless alone.
 - Angles as angles: `DEGREES(10)`, `PI / 8`. Floats as the shortest decimal with the same bits. Check the bits:
   some originals sit one step off the obvious formula.
 - Members in order of value, unless the order says something (flags, then their combinations).
+- One initializer repeated with a value or two changed, or one table copied into several functions: a macro with labeled rows, documented
+  once, those values as its parameters.
 - Tables read as tables: a registration macro or a row of named fields, not assignments by offset; `offsetof` for
   fields, `ARRAY_COUNT` for their counts.
 

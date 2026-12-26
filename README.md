@@ -58,6 +58,8 @@ Ask in your own words, from the decompilation's repository:
 
 > This still looks like a decompilation. Clean up `src/game/` so it reads like production code.
 
+> Find the weakest files in this repo and rework them.
+
 > Get rid of the gotos and constant locals in `camera.cpp`.
 
 > Fold the European version's copies of these functions into the shared source.
@@ -88,8 +90,11 @@ The agent loads a reference only when its step comes up. The scripts also work o
 ```bash
 S=~/.agents/skills/decomp-cleanup/scripts
 $S/artifact_scan.py --since v0.1 --samples 3 src include   # traces of decompilation, before and after
+$S/artifact_scan.py --by-file 15 src                       # the files with the most of them
+$S/repeated_blocks.py src                                  # passages written out more than once
 $S/long_functions.py --min 150 src                         # the longest functions
-$S/obj_compare.py build.before build                       # did any object change?
+$S/obj_compare.py build.before build                       # did any object change, and which functions?
+$S/try_forms.py src/door.c forms.txt --compile './cc.sh {src} {obj}' --base build/door.o   # search rewrites
 $S/stale_names.py v0.1 --source src include                # old names still used in comments and docs
 $S/make_packages.py src                                    # split the work for several agents
 ```
@@ -97,7 +102,7 @@ $S/make_packages.py src                                    # split the work for 
 ## Limits
 
 - It does not make functions match in the first place, and does not cover setting up a decompilation.
-- `obj_compare.py` reads ELF objects only.
+- `obj_compare.py` and `try_forms.py` read ELF objects only.
 - `artifact_scan.py` counts by pattern: its numbers show where to look, not how good the code is.
 
 ## License

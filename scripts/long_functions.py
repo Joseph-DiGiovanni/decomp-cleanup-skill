@@ -9,7 +9,7 @@ Code for several versions of a program counts together.
 """
 import argparse
 
-from _source import functions, read_tree
+from _source import end_with_pipe, functions, read_tree
 
 
 def lengths(rev, paths):
@@ -22,6 +22,7 @@ def lengths(rev, paths):
 
 
 def main():
+    end_with_pipe()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--min', type=int, default=110)

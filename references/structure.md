@@ -5,6 +5,8 @@
 The original's inline functions were expanded at every use, so the same few lines stand in many files: play a
 sound at a place, turn toward a point, clamp, normalize.
 
+- `scripts/repeated_blocks.py` lists passages written out more than once, `--within` one file or across the tree. Search by hand for one-line
+  formulas (a distance from a plane) that a helper you have just made would name.
 - Search for an existing helper first. Then add **one**, in the header where a reader would look, with a comment
   checked against the code. Use it wherever it is exact *and* reads better. Exact at fewer than two places:
   leave it out.
@@ -12,7 +14,9 @@ sound at a place, turn toward a point, clamp, normalize.
   site, keep the first exact one, delete those without callers. Repeat later: sites become convertible. Often
   the variant is the full helper with a test the caller's arguments fold away, or the *shared* helper has its
   statements in the wrong order.
-- Values that travel together become a struct (a range's low and high, a stick's x and y), and helpers take the struct.
+- Values that travel together become a struct (a range's low and high, a stick's x and y), and inlined helpers take the struct.
+- A helper that only passes the caller's locals back out, or needs a long comment for its parameters, is not worth it. Keep the lines.
+- One macro or loop written per type (`swap(TYPE)`) is a template.
 - A macro is the last resort. Its comment says that it is one and what it evaluates twice.
 
 ## Long functions
@@ -22,7 +26,8 @@ Split along the function's own steps, not at a line count.
   block; twin blocks for left and right.
 - Bad seams: anything that hands five of the caller's locals over and back.
 - First flatten what stays: early returns, flat `else if` chains, locals at their use.
-- A long state machine, table or sequence in clear, commented steps may stay.
+- A long state machine, table or sequence in clear, commented steps may stay. So may a function whose phases share running counts: a
+  comment per phase.
 
 What makes a helper inexact, and the structured forms that compile like a `goto`: hard-cases.md.
 

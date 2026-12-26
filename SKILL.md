@@ -26,6 +26,8 @@ what is good.
 - **No matching talk in the source.** Comments say what the code does in the game's terms. Where an odd
   form must stay: one neutral fact ("Unused.", "Both branches are the same.") or nothing. Never invent
   a purpose for it. What was tried goes in the report or the compiler notes.
+- **New comments are where a cleanup does most harm.** Write whole sentences, true for every caller and case, and check each
+  claim in the code it speaks of.
 - **Do not move** definition order, struct layout, data or compiler flags without evidence.
 
 ## The basic move
@@ -35,10 +37,24 @@ keep it if they are the same and it reads better. For a whole class of forms: ap
 **everywhere at once**, compare all objects, and put back only the sites that changed. Most sites pass.
 The few that do not are hard cases, with a cause worth finding once.
 
+For one passage with several choices, do not try forms one after another. Write down the forms you want for each place and
+compile **all combinations** with `scripts/try_forms.py`: hundreds take seconds, and forms that miss alone are often exact
+together.
+
 A form that fails today may pass after the next type, helper or declaration is fixed. Retry what was
 given up after each such change, and treat "tried, does not match" notes as out of date.
 
-## Order of work
+## A few files, or a tree that is mostly clean
+
+1. Choose: `scripts/artifact_scan.py --by-file 15`, `scripts/repeated_blocks.py`, then a cold reader for the shortlist
+   (`references/review-rounds.md`). Counts miss names, shared locals and bad structure.
+2. Read `references/idioms.md`, `references/hard-cases.md` and "Signatures" in `references/types.md`. Open the others only for what you
+   meet: a compiler question, constants, helpers and long functions.
+3. Do the small sure rewrites as one batch. Then take the worst passage: types and widths first, then helpers, then the odd lines that
+   are left.
+4. Have someone who did not write it judge the diff for what became worse, then finish as below.
+
+## Order of work for a whole project
 
 Each step makes the next cheaper. Naming and typing are one loop, run subject by subject.
 
@@ -80,10 +96,14 @@ what was tried. Tell the user what still reads poorly and why.
 
 ## Scripts
 
-Each prints its usage with `--help`; Python 3 and git are all they need.
+Run them in the project; `--help` has the options. Python 3 and git are all they need.
 
-- `artifact_scan.py`: counts about 40 traces of decompilation, with samples and before/after counts.
-- `obj_compare.py`: compares two objects or two build folders by what the linker uses.
-- `long_functions.py`: functions over a length, now and at a revision.
-- `stale_names.py`: names the code lost that comments, docs and tables still use.
-- `make_packages.py`: balanced file packages for agents.
+- `try_forms.py FILE FORMS --compile 'CMD {src} {obj}' --base OBJ [--diff OBJDUMP]`: compiles combinations of rewrites in every version and ranks
+  them by distance.
+- `obj_compare.py BASE NEW [--diff OBJDUMP]`: compares two objects or build folders by what the linker uses, and names the functions that
+  changed.
+- `artifact_scan.py [--since REV] [--samples N] [--by-file N] PATHS`: counts traces of decompilation.
+- `repeated_blocks.py [--within] PATHS`: passages written out more than once.
+- `long_functions.py [--since REV] PATHS`: functions over a length.
+- `stale_names.py REV --source PATHS`: names the code lost that comments, docs and tables still use.
+- `make_packages.py PATHS`: balanced file packages for agents.

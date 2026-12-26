@@ -1,5 +1,6 @@
 """Shared by the scripts beside it: reads C/C++ sources from git and splits code from comments."""
 import re
+import signal
 import subprocess
 
 SUFFIXES = ('.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.inc')
@@ -8,6 +9,12 @@ NAME = re.compile(r'([A-Za-z_~][\w:~]*)\s*\(')
 TYPE = re.compile(r'\s*(struct|class|union|enum|typedef)\b[^(]*$')
 SCOPE = re.compile(r'\s*(namespace\b[^(]*|extern\s*"C(\+\+)?"\s*)$')
 ATTRIBUTE = re.compile(r'__attribute__\s*\(\(.*?\)\)')
+
+
+def end_with_pipe():
+    """Ends the script quietly when its output goes to a `head` that has read enough."""
+    if hasattr(signal, 'SIGPIPE'):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
 
 def git(*args, ok=(0,), stdin=None):

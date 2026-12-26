@@ -57,6 +57,7 @@ Collect every store and read before deciding; a modern compiler's syntax tree gi
 | `s32 node = (s32)&list` | a typed pointer |
 | `(u32)p - (u32)q` | `p - q` where the code then divides by the element size, else a difference of byte pointers |
 | `(u32)p < (u32)q` | `p < q` |
+| a register's fields cut out by shifts and masks | bit-fields, in a union with the whole word |
 | `obj->vtbl[31](obj, &msg)` | a named, typed method: `obj->desc->receive(obj, &msg)`, or a virtual call |
 | a hand-expanded list walk | the walk's own helpers |
 | `*&x = v` | `x = v`; if it moves, read the *next* global through its owning struct |
@@ -71,8 +72,11 @@ pointer type changes the code.
 - **A method declares the whole parameter list of its slot** (its entry in the method table), also the arguments it ignores. A forwarder that
   "lacks" one lost it in decompilation, because the register passed through. Compare all
   implementations and all calls, retype the slot, and the casts at tables and calls go.
-- Callers are evidence. Where integers and floats use separate registers, only the call sites show the order of
-  parameters.
+- **Narrowing in the body means a narrow type.** `(s16)x` or `(u8)c` on every use of an `int` parameter, or shift pairs at the returns
+  (`(n << 16) >> 16` is `return n;`, `(n << 17) >> 16` is `return n * 2;` of an `s16` function), become the type itself. The definition
+  compiles the same either way, so the **callers** decide: if they gain extensions, the parameter was wide after all.
+- Where integers and floats use separate registers, only the call sites show the order of parameters. A long parameter list of a real call
+  is a fact of the call: grouping it into a struct is for inlined helpers only.
 - Inputs never written are `const`, along the whole chain.
 - A call through a differing local prototype: include the real header and see what moves; else change the
   *definition* to the type all callers can live with and repair the one caller that changes; else make an

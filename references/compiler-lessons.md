@@ -50,6 +50,7 @@ not. Check a claim on your compiler with a small test function before building o
 - **Loop motion** moves an invariant when `threshold * savings * lifetime >= instructions`. The threshold comes from the
   free registers, doubles without calls, drops with each move; the pass runs twice. The count is taken early:
   copies of struct values in inlines still count, scalar copies mostly do not, an argument read into a named local costs one.
+  Two alike invariants, one hoisted and one not, cannot come from the loop's size.
   Lifetime counts from set to last use, so naming a value at the top of the body helps it out.
 - **A loop whose exits all return, or that is entered in the middle or built from `goto`s,** is not optimized as a loop.
   Constants reloaded on each pass under an aligned loop head point there, or to a loop over the limit.
@@ -60,6 +61,9 @@ not. Check a claim on your compiler with a small test function before building o
   after register allocation, so until then each copy counts.
 - **First scheduler:** ready instructions go by priority, register weight, dependence on the last one, number of
   dependents, then source order, which therefore decides ties. A value set once and live at the block's end is raised.
+- **Joined tests.** Compares of neighboring fields with constants become one masked compare of a wider word, if the struct's type is aligned
+  for that load.
+- **An argument already in its register** is not moved again, but that knowledge ends at every label.
 - **Allocation and reload.** Reload picks registers round-robin: what was reloaded *before* decides the next one. Fix that
   cause, not the symptom.
 - **Very long blocks** of plain stores and of helper calls place their constants differently, as a helper sets all its
@@ -82,11 +86,13 @@ The result is a form to write, or a proof that none exists.
 
 ## Rewrite search
 
-Search over rewrites that keep the meaning, each applied everywhere it fits, scored by compiling and diffing. Unlike
-random permutation, every candidate is code a person could have written. Worth including:
-- a constant or repeated expression named by a local, or written in place; a `const` local; another integer width;
-- a one-expression helper opened, or the reverse; its callers' helpers rewritten along with the function;
+`scripts/try_forms.py` compiles every combination of the alternatives you write for each place, in all versions, and ranks them by
+distance. Unlike random permutation, every candidate is code a person could have written. Compare each function with literals, addresses and
+links masked, or one changed size makes all others look different. Hard-cases.md, "Combining candidates", has the method. Choices worth
+including:
+- a constant or repeated expression named by a local, or written in place; a `const` local; another integer width; the value's type;
+- a one-expression helper opened, or the reverse; an argument by value or by reference; a result or an out-parameter;
 - a callee's prototype between `void` and `int` where the result is unused;
-- two locals merged, or one split where a new life starts;
-- a test or store written in each arm, or once after the join; switch arms in another order;
+- two locals merged, or one split where a new life starts; declarations in another order;
+- a test or store written in each arm, or once after the join; `switch` or `if`, arms in another order;
 - `for`/`while`/`do`, ternary or `if`, early return, index or cursor, commuted operands, parameter order with all callers.

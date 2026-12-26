@@ -18,6 +18,10 @@ The **matching build** reproduces the original image at its addresses. The **pla
   readable names.
 - Two compiles may differ harmlessly in debug sections, temporary paths, counters of local statics and mangled names. Compare
   what the linker uses. A tool must fail when it cannot read its input: two empty files are "the same".
+- A trial that did not change the text (a pattern that no longer matches) is an error, not a pass.
+- A tool that compiles a *copy* of a file may take default flags, or another compiler, for a path it does not know. First check that the unchanged
+  copy gives the project's object (`--base`).
+- Read a check's whole summary. A `grep` for the good line hides the bad one.
 - Do not mix objects of two toolchains in the final run.
 - A "known" difference deserves a second look: it may be the checker's, or gone after a cleanup.
 

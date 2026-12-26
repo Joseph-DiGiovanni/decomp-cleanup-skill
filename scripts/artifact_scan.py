@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Count the traces of decompilation in C/C++ sources tracked by git.
 
-    artifact_scan.py [--since REV] [--samples N] [--only TEXT] PATHSPEC...
+    artifact_scan.py [--since REV] [--samples N] [--only TEXT] [--skip TEXT] [--by-file N] PATHSPEC...
 
 Counts are heuristics: read a sample of the hits before acting on them. --since adds the counts at a
-revision. --samples prints the first N hits of each kind. --only limits the kinds to labels holding
-TEXT. --pattern 'LABEL=REGEX' adds a kind or replaces one, for a project's own spellings.
+revision. --samples prints the first N hits of each kind. --only and --skip (repeatable) choose the kinds
+by a part of their label. --by-file lists the N files with the most hits and what they are. --pattern 'LABEL=REGEX' adds a kind or replaces one, for a project's own spellings.
 --code-range START:END (two addresses) also counts integer literals that fall in the program's code: function
 addresses stored as numbers, which break when the program is linked elsewhere. Exclude generated
 files with a pathspec such as ':!include/generated'.
@@ -13,7 +13,7 @@ files with a pathspec such as ':!include/generated'.
 import argparse
 import re
 
-from _source import read_tree, split_comments
+from _source import end_with_pipe, read_tree, split_comments
 
 SCALAR = (r'(?:f32|f64|float|double|[su](?:8|16|32|64)|u?int(?:8|16|32|64)_t|int|unsigned(?: int| char| short| long)?'
           r'|short|long|char|bool|BOOL|BYTE|WORD|DWORD)')
@@ -34,14 +34,22 @@ KINDS = {
     'doubling written x + x': ('code', 'any', r'(?<![\w.>*/])([A-Za-z_]\w*)\s*\+\s*\1\b(?!\s*(?:[*/\[(.]|->))'),
     '? 1 : 0': ('code', 'any', r'\?\s*(?:1\s*:\s*0|0\s*:\s*1)\b'),
     'assignment inside a condition': ('code', 'any', r'\bif\s*\((?:.*[^=!<>])?\(\s*[\w>.\-\[\]]+\s*=[^=]'),
+    'loop counter declared elsewhere': ('code', 'any', r'\bfor\s*\(\s*\w+\s*='),
+    'loop counting down': ('code', 'any', r'\bfor\s*\([^;]*;\s*(?:--\w+\s*>=|\w+--\s*>|\w+\s*>=?\s*0\s*;\s*(?:--\w+|\w+--))'),
+    'sign extension by a pair of shifts': ('code', 'any', r'<<\s*(\d+)\s*\)\s*>>\s*(?:16|24|48|56)\b'),
     'scalar declared without a value': ('code', 'c', rf'(?m)^[ \t]+{SCALAR}\s+\w+(?:\s*,\s*\w+)*;'),
     'constant-holding local (one, zero, half ..)': (
         'code', 'any', rf'\b{SCALAR}\s+(?:one|zero|two|none|never|minusOne|negOne|half|on|off|unset)\s*='),
+    'one-letter local (not i, j, k, n, t, x, y, z)': (
+        'code', 'any', r'(?m)^[ \t]+(?!return\b|goto\b|else\b|case\b|delete\b)[A-Za-z_]\w*[ \t*&]+(?![ijkntxyz]\b)[a-z]\s*(?:=[^=]|;)'),
+    'local array with a bare size': ('code', 'c', r'(?m)^[ \t]+[A-Za-z_]\w*[ \t*]+\w+\[(?:0x[0-9A-Fa-f]+|\d{2,})\]\s*;'),
     '(void) before a call': ('code', 'any', r'(?m)^\s*\(void\)\s*[A-Za-z_]\w*\('),
     'register, volatile or asm': ('code', 'any', r'\b(?:register|volatile|asm|__asm__)\b'),
     # types and casts
     'cast copy *(T*)&a = *(T*)&b': ('code', 'any', r'\*\((?:struct\s+)?\w+\s*\*\)&?[^=;]+=\s*\*\((?:struct\s+)?\w+\s*\*\)'),
     'reinterpreting read *(T*)&x': ('code', 'any', r'\*\(\s*(?:const\s+)?\w+\s*\*\s*\)\s*&'),
+    'masked read of several fields at once': (
+        'code', 'any', r'\*\(\s*(?:const\s+)?(?:u32|u64|u?int32_t|u?int64_t|unsigned(?: int| long)?)\s*\*\s*\)\s*[^;=&|]*&\s*(?:0x|[A-Z])'),
     'store through *&': ('code', 'any', r'(?m)^\s*\*&'),
     'byte offset (char*)p + 0x..': ('code', 'any', rf'\({BYTE}\s*\*\)\s*[\w>.-]+\s*\+\s*(?:0x)?[0-9A-Fa-f]+'),
     'pointer held as an integer': ('code', 'any', rf'\({WORD}\)\s*&\s*\w|\*\({WORD}\s*\*\)\s*&\w+(?:->|\.)'),
@@ -155,11 +163,14 @@ def scan(tree, kinds, code_range):
 
 
 def main():
+    end_with_pipe()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--since', metavar='REV')
     ap.add_argument('--samples', type=int, default=0, metavar='N')
-    ap.add_argument('--only', default='', metavar='TEXT')
+    ap.add_argument('--only', action='append', default=[], metavar='TEXT')
+    ap.add_argument('--skip', action='append', default=[], metavar='TEXT')
+    ap.add_argument('--by-file', type=int, default=0, metavar='N')
     ap.add_argument('--pattern', action='append', default=[], metavar='LABEL=REGEX')
     ap.add_argument('--code-range', metavar='START:END')
     a = ap.parse_args()
@@ -173,9 +184,19 @@ def main():
 
     now = scan(read_tree(None, a.paths), kinds, code_range)
     before = scan(read_tree(a.since, a.paths), kinds, code_range) if a.since else None
+    now = {label: found for label, found in now.items()
+           if (not a.only or any(x in label for x in a.only)) and not any(x in label for x in a.skip)}
+    if a.by_file:
+        files = {}
+        for label, found in now.items():
+            for path, _, _ in found:
+                files.setdefault(path, {}).setdefault(label, 0)
+                files[path][label] += 1
+        for path, kindred in sorted(files.items(), key=lambda f: -sum(f[1].values()))[:a.by_file]:
+            top = sorted(kindred.items(), key=lambda k: -k[1])
+            print(f'{sum(kindred.values()):>5}  {path}: ' + ', '.join(f'{n} {label}' for label, n in top[:5]))
+        return
     for label, found in now.items():
-        if a.only not in label:
-            continue
         print(f'{label:<44}' + (f'{len(before[label]):>7} ->' if before else '') + f'{len(found):>7}')
         for path, line, text in found[:a.samples]:
             print(f'    {path}:{line}: {text[:120]}')

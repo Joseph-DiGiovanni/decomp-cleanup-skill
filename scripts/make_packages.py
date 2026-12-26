@@ -10,10 +10,11 @@ with no detected function are kept whole: data-only files need the pass too.
 import argparse
 import json
 
-from _source import functions, read_tree
+from _source import end_with_pipe, functions, read_tree
 
 
 def main():
+    end_with_pipe()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--target', type=int, default=3000)

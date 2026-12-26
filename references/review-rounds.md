@@ -3,6 +3,10 @@
 When the counts are low the code can still read as decompiled: long functions, copied passages, names and comments that
 are nearly right. Readers who have never seen the project find that; counting does not.
 
+**Choosing where to start in a tree that is mostly clean:** shortlist with `artifact_scan.py --by-file 15`, `repeated_blocks.py` and
+`long_functions.py`, then give a cold reader about five files each and rework what they call `not yet`. Counts alone pick files with odd
+but honest numbers.
+
 | Step | Who | Output |
 |---|---|---|
 | 1. Cold review | fresh readers, a package each, read only | a verdict per file, concrete findings |
@@ -27,10 +31,12 @@ Give this list to fixers up front.
 breaking up a clear passage; a duplicate of one that exists; two whose names differ by a letter; in a header where nobody
 would look.
 
-**Text:** a comment that says more, or less, than the code does; a name true for one of two callers; parameters named by
+**Text** (most of what comes back, and nearly all of it from *new* comments): a fragment that does not say what it speaks of; a capacity
+described as a limit that nothing checks; a comment that says more, or less, than the code does; a name true for one of two callers; parameters named by
 synonyms; a local that holds something its name does not say.
 
-**Forms:** `const float&` where a value is exact; an assignment inside a condition; a macro that does not say it is one; twin
+**Forms:** `const float&` or `T*&` where a value is exact; a register packed or a value converted in two notations side by side; an integer
+compared with a float without its cast; an assignment inside a condition; a macro that does not say it is one; twin
 blocks no longer written alike; a cast, reference or statement order there only to match, where a reader must stop and
 wonder.
 
@@ -54,7 +60,8 @@ Cleanup finds real defects of the shipped game: lists filled without a capacity 
 the wrong place. A `// Bug:` note keeps the next reader from "fixing" one or taking it for a decompilation error.
 
 - **Prove it:** read the function, its callees and *all* callers. Is the case reachable? Does something else bound it? Is the
-  cause the reconstruction itself, such as a type too narrow or a cast in our own source?
+  cause the reconstruction itself? A note that rests on a missing argument, a cast, a narrow type or a dead store is an artifact until a
+  plain form has been searched for.
 - **Have someone else try to refute it,** given the note and not the proof.
 - One or two sentences: what is wrong and what follows in the game. Whether shipped data reaches it belongs in the report. One
   note per defect, where it happens. A wrong note is worse than none.

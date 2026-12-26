@@ -26,8 +26,9 @@ version. Known non-exact functions: <list>.
 Rules:
 - Plain source only (<what is forbidden>). Names only from what the code and data show (<forbidden sources>).
 - A new form must read better than the old. These come back from review: <reject list of review-rounds.md>.
-- Try several plain forms, not one: about 60 for something many readers meet, 15 for a small thing. Stop when they get
-  no closer.
+- Search combinations (<try_forms command>), not one form after another. Stop when the best distance no longer falls and
+  another kind of candidate does not move it.
+- Every new comment is a whole sentence, true for every caller, and checked.
 - <shared tree: the edit tool only; re-read before each edit; no scripts over source files; no git checkout, stash or
   restore; no full build; no commit> or <own clone: finish with the full check good, one commit, a clean tree, renames
   listed as OLD=NEW>.

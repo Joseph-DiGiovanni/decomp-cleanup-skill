@@ -23,7 +23,11 @@ Thousands of small rewrites, each trivial, together decide whether the code look
 | `else { if (c) .. }` | `else if (c)` |
 | a flag or `goto` past the rest of a loop body | `continue`, or an early `return` |
 | `r = F(); return r;` | `return F();` |
-| the counter declared at the top, or counting down | `for (int i = 0; ..)`, unless it is read after the loop |
+| a function body nested in `if (a) { .. if (b) { ..` to its end | early `return`s |
+| `if (a) { ..; return; } else if (b) { return; }` | separate `if`s |
+| `if (k != A) { if (k == B) y } else x` | a `switch` |
+| the counter declared at the top | in the `for`, unless it is read after the loop or shared by several (hard-cases.md) |
+| a loop counting down | up, if the body does not depend on the order; else `for (i = n; --i >= 0;)` is as it was written |
 | a cursor per array, `base + i * size` | `a[i]`, `b[i]` |
 | a comma in a condition | its own statement |
 
@@ -33,15 +37,18 @@ Thousands of small rewrites, each trivial, together decide whether the code look
 |---|---|
 | `0 < x`, `LIMIT <= n` | `x > 0`, `n >= LIMIT` |
 | `!(a < b)` | `a >= b`, **not for floats**: they differ for NaN |
-| `(u32)(s - 4) < 2` | `s == STATE_LOOK \|\| s == STATE_TALK`; `c >= '0' && c <= '9'` |
+| `(u32)(s - 4) < 2` | `s == STATE_LOOK \|\| s == STATE_TALK`; `c >= '0' && c <= '9'`. The cast's width is the type the test was made in: `(u8)` a `char`; on a wide value keep `(u16)c` in both tests |
 | `(u32)v >> 31`, `(a == b) ? 1 : 0` | `v < 0`, `a == b`. A mask or count needs `!= 0`: only a value already 0 or 1 stands alone |
 | `h = flags >> 1; h &= 1;` | `(flags & FLAG_KEY) != 0` |
 | `m = 0xF000; m <<= 20;` | the whole literal |
-| `x + x`, `i << 2` as a size | `2 * x`, `i * sizeof(T)` |
+| `x + x`, `i << 2` as a size | `2 * x`, `i * sizeof(T)`; if the unsigned product misses, name it in a signed local first |
 | `x = x + y` | `x += y`; not `x = x * a + b` |
+| `x - (float)n` with a `float` x | `x - n`; keep the cast in a comparison, where it warns the reader |
+| `(s16)x` on a parameter, `(n << 16) >> 16` at a `return` | the parameter's or the result's own type: types.md, "Signatures" |
+| `(n + 7) / 4` | the sum it was folded from, `(n + HEADER + 3) / 4`, each term named |
 | `IsReady(x) != 0` in a condition | `IsReady(x)`; keep it where the 0/1 is stored |
 | `(T*)p` where `p` is a `T*`, `(void)F()` | `p`, `F()` |
-| a clamp, min, max, length or normalize written out | the helper |
+| a clamp, min, max, length, dot product or normalize written out | the helper. Two helpers that differ only in how they compile: try the plainer at every site of both |
 | `__builtin_fabsf(x)`, `a <? b` | `fabsf(x)`, `Min(a, b)`, operands in the same order |
 
 ## Declarations

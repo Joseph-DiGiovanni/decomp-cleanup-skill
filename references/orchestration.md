@@ -64,7 +64,8 @@ Keep a list of deferred items and who can take each. Close them before reporting
 | objects not rebuilt after a change of toolchain, flags or tables | make them dependencies |
 | a check that could not run counted as "no errors" | exit status and the check's own success line |
 | a check lists differences and still passes, or skips those whose size changed | make any difference fail unless a table gives the reason |
-| a check, merge or cleanup started in the same step as the landing | one step at a time |
+| a check, merge or cleanup started in the same step as the landing; agents spawned in the same step as the clones and brief they need | one step at a time, each confirmed before the next |
+| two builds at once in one clone | one user per clone; after an overlap, rebuild from clean |
 | naming a value breaks a tool that parses the source | run those tools too |
 | a renamed helper now shares a name with another file's symbol | cross-version and duplicate-name checks |
 | reports, or a commit text after a fold, overstate the change | measure between the two revisions |

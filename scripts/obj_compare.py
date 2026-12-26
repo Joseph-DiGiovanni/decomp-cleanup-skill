@@ -3,16 +3,25 @@
 
     obj_compare.py BASE.o NEW.o        two objects
     obj_compare.py BASE_DIR NEW_DIR    every *.o of two build folders, paired by path
+    --diff OBJDUMP                     also print how the instructions of the changed functions differ
 
 Compares what the linker uses: each loaded section's bytes, size and alignment, where each global
 symbol lies, common symbols, and each relocation's offset, type, addend and target. Ignores debug
 sections and file symbols. A symbol that has another name everywhere is listed as renamed and does
 not count as a difference: check that it is the rename you made. Any ELF class and byte order; needs
-no binutils. Exit status: 0 the same, 1 different, 2 cannot compare.
+no binutils but for --diff. The first line of a difference names the functions and objects
+that changed. Exit status: 0 the same, 1 different, 2 cannot compare.
 """
+import argparse
+import difflib
+import re
+import shlex
 import struct
+import subprocess
 import sys
 from pathlib import Path
+
+from _source import end_with_pipe
 
 ALLOC, NOBITS, SYMTAB, RELA, REL, COMMON, MIPS = 2, 8, 2, 4, 9, 0xFFF2, 8
 
@@ -46,7 +55,7 @@ def read(path):
         key.append(text if seen[text] == 1 else f'{text}#{seen[text]}')
 
     sections = {key[i]: (h[5], h[8], body[i]) for i, h in enumerate(heads) if h[2] & ALLOC and (h[5] or h[1] != NOBITS)}
-    symbols, placed, common = [], {}, {}
+    symbols, placed, common, spans = [], {}, {}, {}
     for i, h in enumerate(heads):
         if h[1] != SYMTAB:
             continue
@@ -61,8 +70,11 @@ def read(path):
             symbols.append((name or (key[where] if inside else ''), (key[where], value) if inside else None))
             if where == COMMON:
                 common[name] = (size, value)
-            elif inside and info >> 4 and heads[where][2] & ALLOC:
-                placed.setdefault((key[where], value), set()).add(name)
+            elif inside and heads[where][2] & ALLOC:
+                if info >> 4:
+                    placed[name] = (key[where], value)
+                if size and info & 15 in (1, 2):    # an object or a function
+                    spans[name] = (key[where], value, size)
 
     relocations = {}
     for i, h in enumerate(heads):
@@ -78,12 +90,25 @@ def read(path):
             else:
                 symbol, code = info >> 32, info & 0xFFFFFFFF
             rows.append(((offset, code, *addend), *symbols[symbol]))
-    return sections, placed, common, relocations
+    return sections, placed, common, relocations, spans
+
+
+def parts(sections, relocations, spans):
+    """{name: what a function or object holds}, apart from where it lies and what it is linked to."""
+    out = {}
+    for name, (section, start, size) in spans.items():
+        text, links = bytearray(sections[section][2][start:start + size]), []
+        for (offset, *kind), target, _ in relocations.get(section, []):
+            if start <= offset < start + size:
+                text[offset - start:offset - start + 4] = b'\0' * 4
+                links.append((offset - start, kind[0], target))
+        out[name] = (size, bytes(text), links)
+    return out
 
 
 def compare(base, new):
     """(differences, renames) of two objects."""
-    (sec_a, placed_a, common_a, rel_a), (sec_b, placed_b, common_b, rel_b) = read(base), read(new)
+    (sec_a, placed_a, common_a, rel_a, spans_a), (sec_b, placed_b, common_b, rel_b, spans_b) = read(base), read(new)
     diffs, renames = [], {}
     for s in dict.fromkeys([*sec_a, *sec_b]):
         a, b = sec_a.get(s), sec_b.get(s)
@@ -96,12 +121,16 @@ def compare(base, new):
             diffs.append(f'{s}: {sum(x != y for x, y in zip(a[2], b[2]))} bytes differ, the first at {at:#x}')
         elif a[1] != b[1]:
             diffs.append(f'{s}: alignment {a[1]} -> {b[1]}')
-    for at in sorted(set(placed_a) | set(placed_b)):
-        a, b = placed_a.get(at, set()), placed_b.get(at, set())
-        if not a or not b:
-            diffs.append(f'{at[0]}+{at[1]:#x}: symbol {", ".join(sorted(a or b))} only in {"NEW" if b else "BASE"}')
-        elif a != b:
-            renames[', '.join(sorted(a - b)) or '-'] = ', '.join(sorted(b - a)) or '-'
+    moved = [n for n in placed_a if n in placed_b and placed_a[n] != placed_b[n]]
+    if moved:
+        n = moved[0]
+        diffs.append(f'{len(moved)} symbols moved, the first {n}: {placed_a[n][0]}+{placed_a[n][1]:#x} -> '
+                     f'{placed_b[n][0]}+{placed_b[n][1]:#x}')
+    lost, added = ({at: n for n, at in x.items() if n not in y} for x, y in ((placed_a, placed_b), (placed_b, placed_a)))
+    for at in lost.keys() & added.keys():
+        renames[lost[at]] = added[at]
+    diffs += [f'symbol {lost[at]} only in BASE' for at in lost.keys() - added.keys()]
+    diffs += [f'symbol {added[at]} only in NEW' for at in added.keys() - lost.keys()]
     only_a, only_b = (sorted(set(x) - set(y)) for x, y in ((common_a, common_b), (common_b, common_a)))
     changed = [n for n in common_a if n in common_b and common_a[n] != common_b[n]]
     if sorted(common_a[n] for n in only_a) != sorted(common_b[n] for n in only_b):
@@ -120,18 +149,50 @@ def compare(base, new):
             elif at_a is None and (forward.setdefault(name_a, name_b) != name_b or back.setdefault(name_b, name_a) != name_a):
                 diffs.append(f'{s}+{where[0]:#x}: refers to {name_a} -> {name_b}, elsewhere {name_a} -> {forward[name_a]}')
     renames.update({a: b for a, b in forward.items() if a != b})
+    if diffs:
+        a, b = parts(sec_a, rel_a, spans_a), parts(sec_b, rel_b, spans_b)
+        changed = [f'{n} ({a[n][0]} -> {b[n][0]})' if a[n][0] != b[n][0] else n for n in a if n in b and a[n] != b[n]]
+        if changed:
+            diffs.insert(0, f'changed: {", ".join(changed)}')
     return diffs, renames
 
 
+def listing(objdump, obj):
+    """{function: instructions without addresses}"""
+    run = subprocess.run([*shlex.split(objdump), '-dr', '--no-show-raw-insn', str(obj)], capture_output=True, text=True, errors='replace')
+    if run.returncode:
+        raise CannotCompare(f'{objdump}: {run.stderr.strip()}')
+    out, body = {}, []
+    for line in run.stdout.splitlines():
+        head = re.match(r'^[0-9a-f]+ <(.+)>:$', line)
+        if head:
+            body = out.setdefault(head.group(1), [])
+        elif re.match(r'^\s+[0-9a-f]+:', line):
+            body.append(' '.join(re.sub(r'\b(?:0x)?[0-9a-f]+ <[^>]*>', '<label>', line.split(':', 1)[1]).split()))
+    return out
+
+
+def print_difference(objdump, base, new):
+    """Prints how the instructions of each function differ, addresses left out."""
+    a, b = listing(objdump, base), listing(objdump, new)
+    for name in a:
+        lines = list(difflib.unified_diff(a[name], b.get(name, []), 'base', name, lineterm='', n=2))
+        if lines:
+            print('\n'.join(lines[1:]))
+
+
 def main():
-    if len(sys.argv) != 3 or sys.argv[1].startswith('-'):
-        print(__doc__.strip())
-        return 0 if {'-h', '--help'} & set(sys.argv) else 2
-    base, new = Path(sys.argv[1]), Path(sys.argv[2])
+    end_with_pipe()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('base', type=Path)
+    ap.add_argument('new', type=Path)
+    ap.add_argument('--diff', metavar='OBJDUMP')
+    a = ap.parse_args()
+    base, new = a.base, a.new
     pairs, missing = [(base, new, str(new))], []
     if base.is_dir() and new.is_dir():
-        a, b = ({p.relative_to(d) for p in d.rglob('*.o')} for d in (base, new))
-        pairs, missing = [(base / p, new / p, str(p)) for p in sorted(a & b)], sorted(a ^ b)
+        olds, news = ({p.relative_to(d) for p in d.rglob('*.o')} for d in (base, new))
+        pairs, missing = [(base / p, new / p, str(p)) for p in sorted(olds & news)], sorted(olds ^ news)
         if not pairs:
             raise CannotCompare('no object is in both folders')
     different = 0
@@ -142,8 +203,10 @@ def main():
             print(f'{"DIFFERS" if diffs else "same"}  {title}')
         for line in diffs[:12] + ([f'.. {len(diffs) - 12} more'] if len(diffs) > 12 else []):
             print(f'    {line}')
-        for a, b in renames.items():
-            print(f'    renamed: {a} -> {b}')
+        for was, name in renames.items():
+            print(f'    renamed: {was} -> {name}')
+        if diffs and a.diff:
+            print_difference(a.diff, old, now)
     for p in missing:
         print(f'MISSING  {p}: in one folder only')
     print(f'{len(pairs)} objects: {len(pairs) - different} same, {different} differ, {len(missing)} missing')

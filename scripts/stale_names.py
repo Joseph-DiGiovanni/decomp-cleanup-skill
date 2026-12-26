@@ -12,13 +12,14 @@ log of old experiments may name old things on purpose. Exit status 1 when there 
 import argparse
 import re
 
-from _source import git, read_tree, split_comments
+from _source import end_with_pipe, git, read_tree, split_comments
 
 WORD = re.compile(r'\b[A-Za-z_]\w{3,}\b')
 CODE_LIKE = re.compile(r'[a-z0-9][A-Z]|\w_\w')
 
 
 def main():
+    end_with_pipe()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('rev')
     ap.add_argument('--source', nargs='+', required=True)
