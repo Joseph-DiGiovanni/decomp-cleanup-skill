@@ -1,7 +1,8 @@
 # Matching levers and traps
 
 Learned on an old GCC (2.9x era, C and C++); most carry over to other compilers of that age. Use
-them when a clean form is one or two instructions off.
+them when a clean form is one or two instructions off. `hard-cases.md` has the method, and a table
+from symptom to likely cause.
 
 ## What a clean rewrite most often changes
 
@@ -22,8 +23,8 @@ them when a clean form is one or two instructions off.
   - a copy that is never read;
   - a large array the code reuses for other views.
 
-  Removing one shrinks the frame by an alignment unit. Keep the object and name it for what it
-  holds.
+  Removing one shrinks the frame by an alignment unit. First suspect an inline helper whose frame
+  this is (`hard-cases.md`); if none is found, keep the object and name it for what it holds.
 - **Block scope.** For a second object to reuse the first one's stack slot, the first object needs
   its own `{ }` block.
 - **Chained assignment.** `a = b = c = 0.0f;` is sometimes the only plain form of a run of stores.
@@ -62,6 +63,21 @@ them when a clean form is one or two instructions off.
 - **Incomplete array types.** A table declared `T t[];` in a header cannot be counted by code that
   precedes its definition, and an old compiler may crash compiling certain expressions over an
   incomplete `extern` array. Keep the size for those few.
+- **An extern declared before its type is complete.** `struct Menu; extern Menu g_menu; struct Menu {
+  ... };` leaves the variable with byte alignment until it is first expanded. The file's first
+  `g_menu.field = v` is then an unaligned store, and every later one a normal one. Packed-struct store
+  macros or pointer locals at such places are stand-ins for this order. A second declaration after the
+  type ends the effect.
+- **Zeroed globals are laid out in the order of their first declaration** in the file, `extern`
+  included, not of their definitions (unless they are common symbols). Including a header that
+  declares one of them can move it.
+- **A class with its own copy constructor, passed by value,** goes by address: the caller builds a copy
+  in its frame. `f(Color c)` called as `f(g_color)` has the code of a local copy and `f(&copy)`.
+- **A constant record copied to a local** is that local's brace initializer, and a string or constant
+  used once is a literal at its use, as long as the read-only data keeps its order. An inline
+  function's literals come out ahead of its first caller's.
+- **A member store and a store through a plain pointer differ** to the scheduler (the structure flag),
+  even at the same address and width.
 - **Char arrays are over-aligned.** Old GCC aligns char arrays (and objects after them) to a word or
   more, so a string's declared size rounded up to that alignment and the plain `[]` place the
   next object at the same address.
@@ -76,7 +92,15 @@ honest fix, but only when all three of these hold:
 - the project already has a precedent for such a file-level option;
 - the reason is documented.
 
-The alternative is a constant local placed so the value stays out of the loop.
+Test every function of the file, in every version of the game, with the option; a file where one
+function needs the other setting cannot take it.
+
+Before either, count the loop's instructions in the dump of the loop pass, for the loops around it and
+inside it too. The count is taken before most copies are removed, so an inline helper that copies its
+vector arguments into named locals makes the loop longer without leaving an instruction. Fixing the
+shared helper can remove constant locals, byte arithmetic and retyped copies in several files at once.
+
+The last alternative is a constant local placed so the value stays out of the loop.
 
 ## Register allocation and reload
 
@@ -132,6 +156,20 @@ guessed.
   gets its priority raised. Statement order rarely survives as is; which value is set once does.
 - **CSE follows a jump past a skipped block** and forgets only part of what the skipped body
   stores; a store through a struct versus a scalar changes what it forgets.
+- **Hash tables sized from the instruction count.** The order in which gcse hoists expressions, and so
+  the order of their spill slots, follows from the table's size. A form that differs only in stack
+  offsets needs a few instructions more or fewer at that pass. Any neutral choice in the function can
+  give them.
+- **Jump threading** sends a jump past a second test of the same register, but not when a float is
+  compared, nor when the register is a user variable used later. Hence true/false helpers that are
+  free for integers and never for floats.
+- **Cross-jumping** merges equal tails at the place of the last copy.
+- **A constant passed to an inline that starts with a test** is loaded before the test. Where the
+  original loads it at its use, the test stood in the caller.
+- **An argument like `obj->parent` passed by value** to a constructor or helper is loaded before the
+  first store in it; pass the object and read the member inside.
+- **Commuted operands are different code:** `Min(a, b)` and `Min(b, a)`, or a blend with its terms
+  swapped, can differ by one instruction. Not worth a second helper.
 - **Very long straight-line blocks**: a run of plain statements and a run of inline-helper calls
   doing the same stores place their constants differently (a helper sets all its arguments first),
   which moves CSE's flushes; long table-filling functions match as plain statements.

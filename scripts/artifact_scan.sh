@@ -66,5 +66,11 @@ show "initialized arrays with a literal size" \
   "$(count '\w\[(0x[0-9A-Fa-f]+|[0-9]+)\](\[[^]]*\])*\s*=\s*[{"]')"
 show "goto" \
   "$(count '\bgoto\s+\w+\s*;')"
+show "scalar parameters or locals by const reference" \
+  "$(count '\bconst\s+(f32|float|double|[su](8|16|32|64)|int|unsigned)\s*&')"
+show "comments on forced oddities (unused, always true ..)" \
+  "$(count '//.*\b(?i:not used|unused|always (true|set|false)|never true|written again|branches are the same)\b')"
+show "assignments inside a condition" \
+  "$(count '\b(if|while)\s*\((.*[^=!<>])?\(\s*[\w>.\-\[\]]+\s*=[^=]')"
 show "64-bit hex initializers (packed floats?)" \
   "$(count '=\s*\{*\s*0x[0-9A-Fa-f]{16}(ULL|ull|LL)?\s*\}')"

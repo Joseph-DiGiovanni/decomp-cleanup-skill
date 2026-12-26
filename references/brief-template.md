@@ -18,7 +18,8 @@ other versions' own definitions of it, kept in step):
 2. <artefact family 2> ...
 N. Comments: remove every comment about the original binary, the compiler, matching, registers,
    stack frames, instruction order or what was tried. Comments say what the code does in
-   program terms. Where an odd form has to stay, no excuse comment.
+   program terms. Where an odd form has to stay, no excuse comment and no invented purpose: at most
+   one neutral line that states the fact ("Unused.", "The result is not used.").
    EXCEPTIONS that stay exactly as they are: <every comment or construct the project rules
    require, listed by function name>.
 
@@ -34,6 +35,8 @@ Compile a few other includers of every header you change the same way.
 Rules:
 - Plain source only (<what is forbidden>). Names only from what the code does (<forbidden
   sources>). <naming conventions>.
+- A new form must read better than the old one. These come back from review: <the reject list of
+  review-rounds.md>.
 - Other agents edit other parts of the same files at the same time: use only the edit tool,
   re-read the file right before every edit, change only your lines. NEVER rewrite a whole file,
   NEVER run sed or a script over a source file, NEVER git checkout/stash/restore. Never leave a
@@ -54,6 +57,14 @@ Tips:
 - List exceptions by function, not by category. "Keep required comments" gets read as "keep
   comments".
 - Say "try more than one clean form before keeping a local", or agents stop at the first mismatch.
+- The template is for agents on one shared tree. With a clone per agent (orchestration.md), replace the
+  edit-tool rules and "do NOT run the full build" by: work only in your clone; finish with the full
+  check good, one commit and a clean tree; list every rename as `OLD=NEW` in one file.
+- Give a budget: about 60 forms for what many readers will meet, 15 for a small thing, and stop when
+  forms no longer get closer. Without one, an agent spends hours on a single line.
+- Later briefs open with "what earlier rounds learned": the causes found, what judges sent back, and
+  where the earlier reports are, so that no form is tried twice.
+- For review roles (cold reader, judge, skeptic, fixer) use the texts in review-rounds.md.
 - For later passes, point to the earlier brief ("its rules all apply") and add only the new
   workstream.
 - For category workstreams, give a "name these / keep these" table (see passes.md, section 7) and

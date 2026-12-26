@@ -50,6 +50,23 @@ one toolchain must not be mixed into the final run: clean, then rebuild with the
   effect (hash-table sizes, register pressure), not a single site.
 - Which pass: the compiler's dumps, earliest one that differs.
 
+## Landing
+
+1. Run the full checklist below in the integration clone, on a committed, clean tree.
+2. When the work lands as several commits, check each intermediate state by itself in a clone of its own;
+   generated status files must belong to that state.
+3. Put the checked tree into the real repository. **Wait until that has finished.** Never start a check, a
+   merge or a cleanup in the same step.
+4. Compare tree hashes: `git rev-parse HEAD^{tree}` in both. Equal means that what landed is what was checked.
+5. Repeat the main checks in the real repository: the hash of every version, clean builds, loaded bytes.
+6. Check what was not to change: status clean, stashes and other branches as before, nothing pushed.
+7. Check the commit text's claims against the two revisions (`scripts/long_functions.py --since REV`, a
+   count of notes, a grep), not against the agents' reports.
+8. Delete the clones, as a step of its own.
+
+When a check fails after landing that passed before it, look at the order of your own steps first, then
+compare the trees.
+
 ## The lead's checklist
 
 1. Regenerate generated files (prototype headers, name headers).
@@ -57,7 +74,8 @@ one toolchain must not be mixed into the final run: clean, then rebuild with the
 3. Relinked build of every version: loaded bytes identical to the baseline.
 4. Cross-version check, static checks, unit tests, repository checks.
 5. Tables that quote source lines (markers, anchors keyed on the text of a line) still find their
-   lines; fix the rows whose quoted text changed.
+   lines; fix the rows whose quoted text changed. Docs, evidence tables and tools name nothing that
+   is gone (`scripts/stale_names.py`), and the tools that read the source still run.
 6. Whitespace scan of added lines (`git diff | grep -E '^\+.*[[:space:]]$'`; use POSIX classes,
    since some grep builds read `\t` inside brackets as a literal `t`), duplicate `#define`s compared
    against the previous revision, double blank lines left by deletions, `git status` for strays.

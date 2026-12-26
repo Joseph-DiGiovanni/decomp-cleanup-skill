@@ -18,6 +18,15 @@ still `f2C`).
   `g_settings.mode`), or tables whose only readers are in assembly.
 - Placeholder names (`TYPE_UNNAMED_12`, `FLAG_BIT40`, `KIND_3`, `f1A4`, `word04`) are debt; list
   them and come back.
+- Read related files together as one subject (the player, the enemies, the vehicles, the drawing code)
+  in a second naming pass. Only then does it show that one idea has three names, or that one name
+  covers two ideas.
+- Rename whole words by script from one `OLD=NEW` list, over source, tables, docs and generated files at
+  once. Rename by hand where the word is also used for something else (`arg`, `time`, `state`).
+- Name what a thing *is for* where the code shows it (`landEffect`), not its mechanism (`effectGroup2`).
+  Handlers and wrappers follow one scheme across the tree.
+- Ids of level or asset data get enumerators named from what the code does with what they find. An id
+  whose find nothing reads stays a number.
 
 ## 2. Readability per function
 
@@ -38,6 +47,8 @@ still `f2C`).
   per family.
 - Duplicate local definitions of the same struct or constant block in several files collapse into
   one header.
+- Constants that are equal only by chance stay apart. The test is whether changing one must change the
+  other.
 
 ## 4. Production pass
 
@@ -71,6 +82,9 @@ Notes:
   to one view, then delete the other.
 
 ## 5. Structural: classes the compiler wrote
+
+The compiler's static initializer written out by hand (a function that runs before `main` and fills
+globals) becomes globals with constructors.
 
 Hand-written lifetimes are the loudest decompilation tell:
 
@@ -114,8 +128,10 @@ Value* F(Value* ret, args...)                     Value F(args...)
 - Data only one version has: a copy of a named global uses that name; data truly unique to that
   version gets the same naming scheme as version-only functions. Hand-pair data the tools cannot
   pair at its own address only; never let a pair anchor the data around it.
+- One word read through many masks and bit numbers becomes named bit-fields, usually with the same
+  code; a union over it goes at the same time.
 - Retry what agents reported as "had to stay" with fresh agents and the project's search tools. A
-  surprising fraction of it gives way.
+  surprising fraction of it gives way, most of it once the cause is looked for first (`hard-cases.md`).
 
 ## 7. Constants and sizes
 
@@ -156,8 +172,8 @@ Magic numbers survive every earlier pass because each one looks harmless alone.
 - Generated prototype headers follow (`extern T table[];`), and any table that quotes source lines
   (markers, anchors) must be updated.
 
-**Capacities of struct array fields.** `s32 ids[16]; Device* devices[16];` share one named
-capacity next to the struct, `#define ALARM_DEVICE_CAPACITY 16`, and every loop, limit check,
+**Capacities of struct array fields.** `s32 ids[16]; Member* members[16];` share one named
+capacity next to the struct, `#define SQUAD_MEMBER_CAPACITY 16`, and every loop, limit check,
 clamp and local copy about those arrays uses it. Conventions: `<OWNER>_<THING>_CAPACITY` for
 room for up to N, `_COUNT` for exactly N; reuse an existing count only when the meaning (not just
 the value) is the same; where a `.cpp` file already has a private constant for the count, move it
@@ -192,8 +208,8 @@ check fails on a modern compiler without it. Alignment the hardware needs belong
 - **Pointers held as integers.** `s32 node = (s32)&list`, `*(s32*)&self->head`, `(u8*)p + 12`
   that is a field, `(u32)p - (u32)q`: type them. Hand-expanded list walks usually have a helper
   elsewhere in the tree (search before writing one). Out-parameters that store addresses into
-  packets or tables get a named typedef for what they point at (`typedef void* TagAddress;` and a
-  `TagAddress** out` parameter rather than `void***`). Fix-up helpers that move a pointer by an
+  packets or tables get a named typedef for what they point at (`typedef void* PacketAddress;` and a
+  `PacketAddress** out` parameter rather than `void***`). Fix-up helpers that move a pointer by an
   offset become templates on `T**`, so callers pass `&x->field` without casts. Keep comparators'
   `const void*` casts (standard C) and the few indexed reads whose plain index swaps an
   instruction's operands.
@@ -231,7 +247,15 @@ check fails on a modern compiler without it. Alignment the hardware needs belong
 - **Include what each file uses**, not what reaches it transitively; drop includes nothing uses.
 - **Files named by role.** Placeholder file names (`object_set.cpp`, `state2.cpp`) are renamed for
   what they hold, and a file that holds several roles is split along function boundaries the
-  original's layout allows.
+  original's layout allows. The order and the alignment of the *data* decide where a cut is possible,
+  in every version. Neighbours that hold halves of one subject are joined.
+- **One header per type or subject,** named after the file that implements it. A header that holds every
+  character, vehicle and machine of the game makes every file read all of them. Declarations only move.
+- **Every header compiles when included alone,** in every version. Test it with a loop over the headers.
+- **Declaration order can be real.** Old compilers lay zeroed globals out in the order of their first
+  declaration, and treat a global declared ahead of its complete type differently
+  (compiler-lessons.md). A generated prototype header must leave such globals to the header that
+  declares them on purpose.
 
 ## 10. A relinkable build
 
@@ -247,3 +271,32 @@ beside the matching one:
 - **Self-checks.** A program that checksums its own code must have the checksums recomputed for the
   relinked image.
 - **Compare loaded bytes, not files**, between the relinked build before and after a change.
+
+## 11. Shared helpers and long functions
+
+**Shared helpers.** The original's inline functions were expanded at every use, so the same few lines
+stand in many files: play a sound at a place, hit the player, stop an animation, push an object back, turn
+toward a point, normalize or measure a vector, clamp, blend two colors.
+- Search for an existing helper first. Then add **one**, in the header where a reader would look, with a
+  comment checked against the code.
+- Use it wherever it is exact *and* reads better; leave the other copies as they are. A helper that is
+  exact at fewer than two places is not made.
+- A macro is the last resort, for passages where an inline function changes the code. Say that it is one
+  and which arguments it evaluates more than once.
+- Math helpers belong together (vectors, scalars, ranges, angles, colors). Two helpers that differ only in
+  how they compile need a comment naming the one to use where either will do.
+- Two loose fields that always travel together become a struct (a low and a high end, a stick's x, y and
+  magnitude, a hit's object and point), and the helpers take the struct.
+
+**Long functions.** Split along the function's own steps, not at a line count.
+- Good seams: the body of one `case`; one event's handling; "choose the clip", "spawn the effects"; a
+  guard with its block; twin blocks for left and right.
+- Bad seams: anything that hands five of the caller's locals over and back.
+- First flatten what stays: early returns, a flat `if / else if` chain, locals declared at their use.
+- A long function in clear commented steps, a state machine or a table may stay. `hard-cases.md` says
+  what makes a helper inexact.
+
+## 12. Truth audit
+
+Check every comment, name and bug note against the code it speaks of. `review-rounds.md` has the usual
+faults, how bug notes are proven and worded, and who should check them.
