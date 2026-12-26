@@ -1,83 +1,46 @@
 # Verification
 
-## The oracles
+The **matching build** reproduces the original image at its addresses. The **plain build** links the same source freely
+(structure.md, "A relinkable build"). Until the project has one, skip what names it.
 
-| Check | What it proves | Notes |
-|---|---|---|
-| Matching build hash, every version | the image is the original's, byte for byte | the only proof for the matching build |
-| Relinked build, loaded bytes | the plain build's code and data did not change | `objcopy -O binary OUT a.bin` before and after, `cmp`. The whole file differs legitimately (symbol sizes of arrays that lost their padding, debug data) |
-| Per-object comparison | one file's change is code-neutral | sections and relocations, not the whole object (below) |
-| Cross-version checks | no version got worse | count-based checks must not regress |
-| Static checks and unit tests | headers agree with definitions, portability, names | regenerate generated files first |
-| Running the relinked build | layout changes did not break the program | alignment the original layout gave by accident only fails at run time |
+| Check | Proves |
+|---|---|
+| the matching build's hash, every version | the image is the original's. The only proof of matching |
+| the plain build's loaded bytes, before and after (`objcopy -O binary`, `cmp`) | nothing changed since the baseline. The whole file may differ (symbol sizes, debug data) |
+| the plain build against the original, function by function, relocations aside | it is still the original's code. Size differences fail; exceptions come from a table with reasons |
+| object comparison (`scripts/obj_compare.py`) | one change is neutral. Enough for comments, renames and idioms, with one full build per batch |
+| cross-version checks | no version got worse |
+| a syntax check with a modern compiler | portability; unused and mistyped things. Check the files only one version builds, too |
+| **running** the plain build | layout: alignment and object boundaries fail only at run time |
 
-Record the baseline before the first edit (copy the outputs or their loaded bytes aside), from a
-fresh build of the committed tree: the output directory may still hold a build of an abandoned
-experiment, and a baseline taken from it reports every real change as "everything moved". When a
-comparison fails wholesale, rebuild the baseline from HEAD before bisecting. After the change,
-confirm the build actually ran: a failed build leaves the previous output in place, and comparing
-it against the baseline passes. Look for the build's own success line.
+- **Baseline** from a fresh build of the committed tree. If everything differs, rebuild the baseline before bisecting.
+- A build that maps readable names back to addresses cannot see that a rename changed the code. Compare the build that uses the
+  readable names.
+- Two compiles may differ harmlessly in debug sections, temporary paths, counters of local statics and mangled names. Compare
+  what the linker uses. A tool must fail when it cannot read its input: two empty files are "the same".
+- Do not mix objects of two toolchains in the final run.
+- A "known" difference deserves a second look: it may be the checker's, or gone after a cleanup.
 
-A comparison tool must fail loudly when it cannot read its inputs (a cross tool not on `PATH`, an
-unreadable object): one that treats a failed extraction as an empty section compares two empty
-files and reports "same".
+## Bisecting
 
-## Comparing objects
-
-Two compiles of the same source can differ in bytes that do not matter: a temporary file path in
-the debug section or the file symbol, function-local static name counters, and mangled names when a
-signature changes. Compare what does matter:
-- the code, data and read-only data sections, extracted with `objcopy -O binary -j SECTION`;
-- the relocations as (offset, type) pairs, so a renamed symbol does not count but a moved or
-  added reference does.
-
-`scripts/obj_compare.sh BASE.o NEW.o` does this. When it reports a difference, disassemble both
-with the address column and labels stripped and diff, to see which function moved; map an address
-in a linked image back to a function through the link map.
-
-## Two toolchains
-
-When the original compiler runs slowly (under an emulator or a compatibility layer) and a native
-build of the same compiler exists that produces the same objects, use the native one for every
-quick check, bisect and search, and the original for the final pre-commit run. Build objects from
-one toolchain must not be mixed into the final run: clean, then rebuild with the original.
-
-## Bisecting a difference
-
-- Which object: compile the changed files before and after, compare per object.
-- Which change in a file: revert hunks one at a time, or substitute one call site at a time.
-  When "any one site alone is fine but all of them are not", the cause is a count-dependent
-  effect (hash-table sizes, register pressure), not a single site.
-- Which pass: the compiler's dumps, earliest one that differs.
-
-## Landing
-
-1. Run the full checklist below in the integration clone, on a committed, clean tree.
-2. When the work lands as several commits, check each intermediate state by itself in a clone of its own;
-   generated status files must belong to that state.
-3. Put the checked tree into the real repository. **Wait until that has finished.** Never start a check, a
-   merge or a cleanup in the same step.
-4. Compare tree hashes: `git rev-parse HEAD^{tree}` in both. Equal means that what landed is what was checked.
-5. Repeat the main checks in the real repository: the hash of every version, clean builds, loaded bytes.
-6. Check what was not to change: status clean, stashes and other branches as before, nothing pushed.
-7. Check the commit text's claims against the two revisions (`scripts/long_functions.py --since REV`, a
-   count of notes, a grep), not against the agents' reports.
-8. Delete the clones, as a step of its own.
-
-When a check fails after landing that passed before it, look at the order of your own steps first, then
-compare the trees.
+- Which object: compare folders. Which change: put hunks or call sites back one at a time. If any one site is fine and all together
+  are not, the cause is a count (table size, register pressure), not a site.
+- Which pass: the earliest compiler dump that differs.
 
 ## The lead's checklist
 
-1. Regenerate generated files (prototype headers, name headers).
-2. Full matching build of every version: exact hash.
-3. Relinked build of every version: loaded bytes identical to the baseline.
-4. Cross-version check, static checks, unit tests, repository checks.
-5. Tables that quote source lines (markers, anchors keyed on the text of a line) still find their
-   lines; fix the rows whose quoted text changed. Docs, evidence tables and tools name nothing that
-   is gone (`scripts/stale_names.py`), and the tools that read the source still run.
-6. Whitespace scan of added lines (`git diff | grep -E '^\+.*[[:space:]]$'`; use POSIX classes,
-   since some grep builds read `\t` inside brackets as a literal `t`), duplicate `#define`s compared
-   against the previous revision, double blank lines left by deletions, `git status` for strays.
-7. Re-run the artefact scan; report before and after counts.
-8. Commit with a body listing each command and what it printed.
+1. Regenerate generated files.
+2. Full matching build of every version from clean: exact hash.
+3. Plain build of every version: loaded bytes, and the comparison with the original.
+4. Cross-version, static and unit checks; tools that parse the source still run.
+5. Tables that quote source lines still find them. `scripts/stale_names.py`: docs and comments name nothing that is gone.
+6. Added lines: no trailing spaces, double blank lines or duplicate `#define`s. `git status`: no strays.
+7. `scripts/artifact_scan.py --since`, `scripts/long_functions.py --since`: counts for the report.
+8. Commit: one logical change (names, retypes and moves apart), a body with what each check printed and what stays odd. Check its
+   claims against its diff, again after any history rewrite.
+
+## Landing from another clone
+
+Each a step of its own, finished before the next: full checklist on a committed, clean tree (each commit by itself if there are
+several) → put it into the real repository → `git rev-parse HEAD^{tree}` equal in both → main checks again there → nothing else
+changed (stashes, branches, nothing pushed) → delete the clones.

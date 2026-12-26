@@ -1,33 +1,21 @@
 #!/usr/bin/env python3
-"""Find identifiers that the source lost since a revision but other files still use.
+"""Find identifiers that the code lost since a revision but comments and other files still use.
 
     stale_names.py REV --source PATHSPEC... [--in PATHSPEC...]
 
-Compares the identifiers of the tracked source at REV and in the working tree, comments included, and
-prints each line of the other files (default: every tracked file outside the source) that still has
-one that is gone. Only names with an underscore or an inner capital count, so plain words do not.
-A hit is a hint: a log of old experiments may name old things on purpose.
+Compares the identifiers of the source's code (comments left out) at REV and in the working tree, and
+prints each line that still has one that is gone: in the source's comments, and in the other files
+(--in; default: every tracked file outside the source). Only names with an underscore or an inner
+capital count. Search the plain words of an old name ("rider", "period") by hand. A hit is a hint: a
+log of old experiments may name old things on purpose. Exit status 1 when there are hits.
 """
 import argparse
 import re
-import subprocess
+
+from _source import git, read_tree, split_comments
 
 WORD = re.compile(r'\b[A-Za-z_]\w{3,}\b')
 CODE_LIKE = re.compile(r'[a-z0-9][A-Z]|\w_\w')
-
-
-def git(*args, ok=(0,)):
-    p = subprocess.run(['git', *args], capture_output=True, text=True, errors='replace')
-    if p.returncode not in ok:
-        raise SystemExit(f'git {" ".join(args[:3])}: {p.stderr.strip()}')
-    return p.stdout
-
-
-def words(rev, paths):
-    text = git('grep', '-hI', '-e', '', *([rev] if rev else []), '--', *paths, ok=(0, 1))
-    if not text:
-        raise SystemExit(f'no source at {rev or "the working tree"} under {" ".join(paths)}')
-    return set(WORD.findall(text))
 
 
 def main():
@@ -37,14 +25,25 @@ def main():
     ap.add_argument('--in', nargs='+', dest='where', default=[])
     a = ap.parse_args()
 
-    gone = {w for w in words(a.rev, a.source) - words(None, a.source) if CODE_LIKE.search(w)}
-    where = a.where or ['.', *(f':(exclude){p}' for p in a.source)]
-    hits = 0
-    for line in git('grep', '-nI', '-e', '', '--', *where, ok=(0, 1)).splitlines():
-        path, number, text = line.split(':', 2)
-        for w in sorted(set(WORD.findall(text)) & gone):
+    then = set()
+    for text in read_tree(a.rev, a.source).values():
+        then.update(WORD.findall(split_comments(text)[0]))
+    now, lines = set(), []
+    for path, text in read_tree(None, a.source).items():
+        code, comments = split_comments(text)
+        now.update(WORD.findall(code))
+        lines += [(path, n, line) for n, line in enumerate(comments.split('\n'), 1) if line.strip()]
+    where = a.where or [':/', *(f':(exclude){p}' for p in a.source)]
+    for hit in git('grep', '-nIz', '-e', '', '--', *where, ok=(0, 1)).decode(errors='replace').split('\n'):
+        if hit.count('\0') >= 2:
+            path, n, line = hit.split('\0', 2)
+            lines.append((path, n, line))
+
+    gone, hits = {w for w in then - now if CODE_LIKE.search(w)}, 0
+    for path, n, line in lines:
+        for w in sorted(set(WORD.findall(line)) & gone):
             hits += 1
-            print(f'{path}:{number}: {w}: {text.strip()[:120]}')
+            print(f'{path}:{n}: {w}: {line.strip()[:120]}')
     print(f'{len(gone)} names gone since {a.rev}, {hits} uses left')
     raise SystemExit(1 if hits else 0)
 
